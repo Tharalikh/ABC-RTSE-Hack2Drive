@@ -134,6 +134,51 @@ def setup_control_server():
 # Task Implementations (This is where you write your tasks)
 # ---------------------------------------------------------
 
+# detects lane lines and calculates the car normalized deviation from the lane center.
+def detect_lane_deviation(frame):
+    """
+    Estimate the car's lateral deviation from the lane center.
+    Returns a float in [-1.0, 1.0] (negative = car is left of center, steer right),
+    or None if no lane lines are found.
+    """
+    h, w = frame.shape[:2]
+
+    # region of interest: lower 45% of the frame where lane lines are visible
+    roi = frame[int(h * 0.55):h, :]
+    gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
+    blurred = cv2.GaussianBlur(gray, (5, 5), 0)
+    edges = cv2.Canny(blurred, 50, 150)
+
+    lines = cv2.HoughLinesP(edges, 1, np.pi / 180, threshold=30, minLineLength=30, maxLineGap=80)
+    if lines is None:
+        return None
+
+    mid_x = w // 2
+    left_xs, right_xs = [], []
+
+    for line in lines:
+        x1, y1, x2, y2 = line[0]
+        if x2 == x1:
+            continue
+        slope = (y2 - y1) / (x2 - x1)
+        if abs(slope) < 0.3:  # ignore near-horizontal noise
+            continue
+        center_x = (x1 + x2) // 2
+        if center_x < mid_x:
+            left_xs.append(center_x)
+        else:
+            right_xs.append(center_x)
+
+    if not left_xs and not right_xs:
+        return None
+
+    left_x = float(np.mean(left_xs)) if left_xs else 0.0
+    right_x = float(np.mean(right_xs)) if right_xs else float(w)
+
+    lane_center = (left_x + right_x) / 2
+    deviation = (lane_center - mid_x) / mid_x # normalized to [-1, 1]
+    return float(np.clip(deviation, -1.0, 1.0))
+
 def read_single_camera(sock, window_name, data_key):
     #This function reads the latest frame from the camera socket and stores it in the shared data
     if sock is None:
