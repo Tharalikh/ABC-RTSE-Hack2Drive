@@ -246,15 +246,15 @@ def decide_controls(frame_width, tokens, lane_deviation):
 
     if green is not None:
         gx, _, _ = green
-        steering = (gx - mid_x) / mid_x           # Positive = token is to the right
+        steering = -((gx - mid_x) / mid_x)           # Positive = token is to the right
 
     elif red is not None:
         rx, _, _ = red
         deviation = (rx - mid_x) / mid_x
-        steering  = -deviation                     # Steer away from red token
+        steering  = deviation                     # Steer away from red token
 
     elif lane_deviation is not None:
-        steering = lane_deviation * 1.5            # Amplify small deviations slightly
+        steering = -lane_deviation * 1.5            # Amplify small deviations slightly
 
     return float(np.clip(steering, -1.0, 1.0)), acceleration
 
