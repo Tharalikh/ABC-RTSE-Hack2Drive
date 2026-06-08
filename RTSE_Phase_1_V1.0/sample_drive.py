@@ -238,6 +238,40 @@ def detect_lane_deviation(frame):
     deviation = (lane_center - mid_x) / mid_x # normalized to [-1, 1]
     return float(np.clip(deviation, -1.0, 1.0))
 
+
+def decide_controls(frame_width, tokens, lane_deviation):
+    """
+    Compute steering and acceleration from token positions and lane deviation.
+
+    Priority:
+      1. Steer toward green token  (collect it for +10% speed)
+      2. Steer away from red token (avoid −20% speed penalty)
+      3. Follow lane center        (stay on road)
+
+    Returns (steering, acceleration) each in [-1.0, 1.0].
+    """
+    acceleration = 1.0  # Always drive forward at full throttle
+    steering     = 0.0
+    mid_x        = frame_width / 2
+
+    green  = tokens.get('green')
+    red    = tokens.get('red')
+
+    if green is not None:
+        gx, _, _ = green
+        steering = (gx - mid_x) / mid_x           # Positive = token is to the right
+
+    elif red is not None:
+        rx, _, _ = red
+        deviation = (rx - mid_x) / mid_x
+        steering  = -deviation                     # Steer away from red token
+
+    elif lane_deviation is not None:
+        steering = lane_deviation * 1.5            # Amplify small deviations slightly
+
+    return float(np.clip(steering, -1.0, 1.0)), acceleration
+
+
 def read_single_camera(sock, window_name, data_key):
     #This function reads the latest frame from the camera socket and stores it in the shared data
     if sock is None:
