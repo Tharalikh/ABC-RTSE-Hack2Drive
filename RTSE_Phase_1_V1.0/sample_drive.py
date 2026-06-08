@@ -134,6 +134,65 @@ def setup_control_server():
 # Task Implementations (This is where you write your tasks)
 # ---------------------------------------------------------
 
+GREEN_HSV_LOWER = np.array([40, 80, 80], dtype=np.uint8)
+GREEN_HSV_UPPER = np.array([85, 255, 255], dtype=np.uint8)
+YELLOW_HSV_LOWER = np.array([18, 80, 80], dtype=np.uint8)
+YELLOW_HSV_UPPER = np.array([38, 255, 255], dtype=np.uint8)
+RED_HSV_LOWER_1 = np.array([0, 80, 80], dtype=np.uint8)
+RED_HSV_UPPER_1 = np.array([10, 255, 255], dtype=np.uint8)
+RED_HSV_LOWER_2 = np.array([170, 80, 80], dtype=np.uint8)
+RED_HSV_UPPER_2 = np.array([179, 255, 255], dtype=np.uint8)
+TOKEN_MIN_AREA = 120
+
+def _largest_contour_center(mask, min_area=TOKEN_MIN_AREA):
+    """
+    Return the (x, y) centroid of the largest valid contour in a binary mask.
+    Returns None when no contour is large enough to be treated as a token.
+    """
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not contours:
+        return None
+
+    largest = max(contours, key=cv2.contourArea)
+    if cv2.contourArea(largest) < min_area:
+        return None
+
+    moments = cv2.moments(largest)
+    if moments["m00"] == 0:
+        return None
+
+    center_x = int(moments["m10"] / moments["m00"])
+    center_y = int(moments["m01"] / moments["m00"])
+    return center_x, center_y
+
+def detect_tokens(frame):
+    """
+    Detect colored tokens in the frame using HSV masking.
+    Returns a dict mapping token colors to centroid coordinates or None.
+    """
+    hsv_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+    kernel = np.ones((5, 5), np.uint8)
+
+    green_mask = cv2.inRange(hsv_frame, GREEN_HSV_LOWER, GREEN_HSV_UPPER)
+    yellow_mask = cv2.inRange(hsv_frame, YELLOW_HSV_LOWER, YELLOW_HSV_UPPER)
+    red_mask_1 = cv2.inRange(hsv_frame, RED_HSV_LOWER_1, RED_HSV_UPPER_1)
+    red_mask_2 = cv2.inRange(hsv_frame, RED_HSV_LOWER_2, RED_HSV_UPPER_2)
+    red_mask = cv2.bitwise_or(red_mask_1, red_mask_2)
+
+    masks = {
+        'green': green_mask,
+        'red': red_mask,
+        'yellow': yellow_mask,
+    }
+
+    tokens = {}
+    for color, mask in masks.items():
+        cleaned_mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
+        cleaned_mask = cv2.morphologyEx(cleaned_mask, cv2.MORPH_CLOSE, kernel)
+        tokens[color] = _largest_contour_center(cleaned_mask)
+
+    return tokens
+
 # detects lane lines and calculates the car normalized deviation from the lane center.
 def detect_lane_deviation(frame):
     """
