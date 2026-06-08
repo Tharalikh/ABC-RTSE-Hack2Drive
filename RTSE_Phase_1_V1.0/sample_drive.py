@@ -131,69 +131,54 @@ def setup_control_server():
             continue
 
 # ---------------------------------------------------------
-# Task Implementations (This is where you write your tasks)
+# Detection Helpers
 # ---------------------------------------------------------
 
-GREEN_HSV_LOWER = np.array([40, 80, 80], dtype=np.uint8)
-GREEN_HSV_UPPER = np.array([85, 255, 255], dtype=np.uint8)
-YELLOW_HSV_LOWER = np.array([18, 80, 80], dtype=np.uint8)
-YELLOW_HSV_UPPER = np.array([38, 255, 255], dtype=np.uint8)
-RED_HSV_LOWER_1 = np.array([0, 80, 80], dtype=np.uint8)
-RED_HSV_UPPER_1 = np.array([10, 255, 255], dtype=np.uint8)
-RED_HSV_LOWER_2 = np.array([170, 80, 80], dtype=np.uint8)
-RED_HSV_UPPER_2 = np.array([179, 255, 255], dtype=np.uint8)
-TOKEN_MIN_AREA = 120
+# HSV color ranges for token detection
+_HSV_GREEN  = ([40,  60,  60], [80,  255, 255])
+_HSV_YELLOW = ([20, 100, 100], [35,  255, 255])
+_HSV_RED_LO = ([0,  120,  70], [10,  255, 255])  # Red wraps in HSV
+_HSV_RED_HI = ([170, 120, 70], [180, 255, 255])
 
-def _largest_contour_center(mask, min_area=TOKEN_MIN_AREA):
-    """
-    Return the (x, y) centroid of the largest valid contour in a binary mask.
-    Returns None when no contour is large enough to be treated as a token.
-    """
+MIN_TOKEN_AREA = 500  # Minimum contour area (px²) to treat as a real token
+
+
+def _largest_contour_center(mask):
+    """Return (cx, cy, area) of the largest contour in mask, or None if below MIN_TOKEN_AREA."""
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     if not contours:
         return None
-
     largest = max(contours, key=cv2.contourArea)
-    if cv2.contourArea(largest) < min_area:
+    area = cv2.contourArea(largest)
+    if area < MIN_TOKEN_AREA:
         return None
-
-    moments = cv2.moments(largest)
-    if moments["m00"] == 0:
+    M = cv2.moments(largest)
+    if M['m00'] == 0:
         return None
+    cx = int(M['m10'] / M['m00'])
+    cy = int(M['m01'] / M['m00'])
+    return (cx, cy, area)
 
-    center_x = int(moments["m10"] / moments["m00"])
-    center_y = int(moments["m01"] / moments["m00"])
-    return center_x, center_y
 
 def detect_tokens(frame):
     """
-    Detect colored tokens in the frame using HSV masking.
-    Returns a dict mapping token colors to centroid coordinates or None.
+    Detect green, red, and yellow tokens in frame using HSV color masks.
+    Returns dict: {'green': (cx, cy, area) or None, 'red': ..., 'yellow': ...}
     """
-    hsv_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-    kernel = np.ones((5, 5), np.uint8)
+    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
 
-    green_mask = cv2.inRange(hsv_frame, GREEN_HSV_LOWER, GREEN_HSV_UPPER)
-    yellow_mask = cv2.inRange(hsv_frame, YELLOW_HSV_LOWER, YELLOW_HSV_UPPER)
-    red_mask_1 = cv2.inRange(hsv_frame, RED_HSV_LOWER_1, RED_HSV_UPPER_1)
-    red_mask_2 = cv2.inRange(hsv_frame, RED_HSV_LOWER_2, RED_HSV_UPPER_2)
-    red_mask = cv2.bitwise_or(red_mask_1, red_mask_2)
+    green_mask  = cv2.inRange(hsv, np.array(_HSV_GREEN[0]),  np.array(_HSV_GREEN[1]))
+    yellow_mask = cv2.inRange(hsv, np.array(_HSV_YELLOW[0]), np.array(_HSV_YELLOW[1]))
+    red_mask    = (cv2.inRange(hsv, np.array(_HSV_RED_LO[0]), np.array(_HSV_RED_LO[1])) |
+                   cv2.inRange(hsv, np.array(_HSV_RED_HI[0]), np.array(_HSV_RED_HI[1])))
 
-    masks = {
-        'green': green_mask,
-        'red': red_mask,
-        'yellow': yellow_mask,
+    return {
+        'green':  _largest_contour_center(green_mask),
+        'red':    _largest_contour_center(red_mask),
+        'yellow': _largest_contour_center(yellow_mask),
     }
 
-    tokens = {}
-    for color, mask in masks.items():
-        cleaned_mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
-        cleaned_mask = cv2.morphologyEx(cleaned_mask, cv2.MORPH_CLOSE, kernel)
-        tokens[color] = _largest_contour_center(cleaned_mask)
 
-    return tokens
-
-# detects lane lines and calculates the car normalized deviation from the lane center.
 def detect_lane_deviation(frame):
     """
     Estimate the car's lateral deviation from the lane center.
@@ -202,13 +187,15 @@ def detect_lane_deviation(frame):
     """
     h, w = frame.shape[:2]
 
-    # region of interest: lower 45% of the frame where lane lines are visible
+    # Region of interest: lower 45% of the frame where lane lines are visible
     roi = frame[int(h * 0.55):h, :]
-    gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
-    blurred = cv2.GaussianBlur(gray, (5, 5), 0)
-    edges = cv2.Canny(blurred, 50, 150)
 
-    lines = cv2.HoughLinesP(edges, 1, np.pi / 180, threshold=30, minLineLength=30, maxLineGap=80)
+    gray    = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
+    blurred = cv2.GaussianBlur(gray, (5, 5), 0)
+    edges   = cv2.Canny(blurred, 50, 150)
+
+    lines = cv2.HoughLinesP(edges, 1, np.pi / 180,
+                            threshold=30, minLineLength=30, maxLineGap=80)
     if lines is None:
         return None
 
@@ -220,7 +207,7 @@ def detect_lane_deviation(frame):
         if x2 == x1:
             continue
         slope = (y2 - y1) / (x2 - x1)
-        if abs(slope) < 0.3:  # ignore near-horizontal noise
+        if abs(slope) < 0.3:  # Ignore near-horizontal noise
             continue
         center_x = (x1 + x2) // 2
         if center_x < mid_x:
@@ -231,11 +218,11 @@ def detect_lane_deviation(frame):
     if not left_xs and not right_xs:
         return None
 
-    left_x = float(np.mean(left_xs)) if left_xs else 0.0
+    left_x  = float(np.mean(left_xs))  if left_xs  else 0.0
     right_x = float(np.mean(right_xs)) if right_xs else float(w)
 
     lane_center = (left_x + right_x) / 2
-    deviation = (lane_center - mid_x) / mid_x # normalized to [-1, 1]
+    deviation   = (lane_center - mid_x) / mid_x  # Normalized to [-1, 1]
     return float(np.clip(deviation, -1.0, 1.0))
 
 
@@ -271,6 +258,10 @@ def decide_controls(frame_width, tokens, lane_deviation):
 
     return float(np.clip(steering, -1.0, 1.0)), acceleration
 
+
+# ---------------------------------------------------------
+# Task Implementations (This is where you write your tasks)
+# ---------------------------------------------------------
 
 def read_single_camera(sock, window_name, data_key):
     #This function reads the latest frame from the camera socket and stores it in the shared data
@@ -327,7 +318,7 @@ def read_single_camera(sock, window_name, data_key):
                 cv2.imshow(window_name, frame_resized)
                 cv2.waitKey(1)
                 
-    except Exception as e:
+    except Exception:
         pass
 
 def read_front_camera_task():
@@ -337,32 +328,32 @@ def read_back_camera_task():
     read_single_camera(back_camera_sock, "Back Camera", 'latest_back_frame')
 
 def processing_task():
-    #This is where you write your image processing code to decide how to control the car
-    #You can use libraries like OpenCV to process the image
-    #There is no limtation to the complexity of the processing task, you can use any libraries you want
-    #Remember to use the shared_data to get the latest frame
     with data_lock:
         front_frame = shared_data['latest_front_frame']
-    
-    if front_frame is not None:
-        # write your processing here
-        pass
+
+    if front_frame is None:
+        return
+
+    _, frame_w = front_frame.shape[:2]
+
+    tokens        = detect_tokens(front_frame)
+    lane_deviation = detect_lane_deviation(front_frame)
+    steering, acceleration = decide_controls(frame_w, tokens, lane_deviation)
+
+    with data_lock:
+        shared_data['steering_input']     = steering
+        shared_data['acceleration_input'] = acceleration
 
 def send_controls_task():
-    #This is where you send the control commands to the car using the control_conn
     global control_conn
     if control_conn is None:
         return
-    
-    #these are the variables used to control the car
-    #steering_input: -1.0 to 1.0 (left to right)
-    #acceleration_input: -1.0 to 1.0 (reverse to forward)
-    #this example always accelerate forward
-    steering_input = 0.0
-    acceleration_input = 1.0
+
+    with data_lock:
+        steering_input     = shared_data['steering_input']
+        acceleration_input = shared_data['acceleration_input']
 
     try:
-        # Pack and send the control command
         data = struct.pack('ff', steering_input, acceleration_input)
         control_conn.sendall(data)
     except Exception as e:
