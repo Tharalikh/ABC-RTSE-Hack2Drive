@@ -17,7 +17,6 @@ def decide_controls(frame_width, tokens, lane_deviation, rear_threat=False, dark
     mid_x  = frame_width / 2
     green  = tokens.get('green')
     red    = tokens.get('red')
-    yellow = tokens.get('yellow')
 
     if darkness:
         return 0.0, -1.0
@@ -41,9 +40,6 @@ def decide_controls(frame_width, tokens, lane_deviation, rear_threat=False, dark
     elif red is not None:
         rx, _, _ = red
         steering = (rx - mid_x) / mid_x
-    elif yellow is not None:
-        yx, _, _ = yellow
-        steering = (yx - mid_x) / mid_x
     elif lane_deviation is not None:
         steering = -lane_deviation * 1.5
 
