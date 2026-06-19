@@ -5,7 +5,7 @@ import select
 import time
 import cv2
 import numpy as np
-from rt_framework import shared_data, data_lock, stop_event
+from rt_framework import shared_data, data_lock, stop_event, game_start_time
 
 CAMERA_HOST       = '127.0.0.1'
 FRONT_CAMERA_PORT = 8080
@@ -16,6 +16,7 @@ CONTROL_PORT      = 8081
 front_camera_sock = None
 back_camera_sock  = None
 control_conn      = None
+
 
 def setup_cameras():
     global front_camera_sock, back_camera_sock
@@ -45,6 +46,7 @@ def setup_cameras():
         if not (front_connected and back_connected):
             time.sleep(1)
 
+
 def setup_control_server():
     global control_conn
     server_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -58,9 +60,11 @@ def setup_control_server():
             conn, addr = server_sock.accept()
             print(f"Control client connected from {addr}")
             control_conn = conn
+            game_start_time[0] = time.time()   # V3.0: mark game start
             break
         except socket.timeout:
             continue
+
 
 def _read_single_camera(sock, data_key):
     if sock is None:
@@ -105,11 +109,14 @@ def _read_single_camera(sock, data_key):
     except Exception:
         pass
 
+
 def read_front_camera_task():
     _read_single_camera(front_camera_sock, 'latest_front_frame')
 
+
 def read_back_camera_task():
     _read_single_camera(back_camera_sock, 'latest_back_frame')
+
 
 def send_controls_task():
     global control_conn

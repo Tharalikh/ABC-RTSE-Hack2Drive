@@ -8,14 +8,25 @@ shared_data = {
     'latest_back_frame':  None,
     'steering_input':     0.0,
     'acceleration_input': 0.0,
+
+    # --- V3.0 event + scoring state ---
+    'golden_lane_target':   None,   # lane number flashed by Golden Lane event
+    'golden_lane_deadline': 0.0,    # time.time() when the 5s window expires
+    'current_lane':         None,   # estimated lane the car is currently in
+    'events_passed':        set(),  # event names passed at least once
 }
 data_lock  = threading.Lock()
-stop_event = threading.Event()   # set this to stop all tasks
+stop_event = threading.Event()      # set this to stop all tasks
+
+# Game start timestamp (set by network layer when control client connects)
+game_start_time = [0.0]             # list wrapper so it's mutable across modules
+
 
 class TaskPriority:
     HIGH   = 1
     MEDIUM = 2
     LOW    = 3
+
 
 class RTTask(threading.Thread):
     def __init__(self, name, period, priority, execute_func):
